@@ -1,4 +1,4 @@
-name: Build Android Debug & Release APKs
+name: Build Signed Release APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-apk:
-    name: Assemble Android APKs
+    name: Assemble Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -26,12 +26,10 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --update || true
           PLATFORM_36_1=$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-36(\.[0-9]+)?' | sort -Vu | tail -n 1 || true)
           BUILD_TOOLS_36=$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'build-tools;36\.[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)
-          echo "Installing: platform-tools $PLATFORM_36_1 $BUILD_TOOLS_36"
           "$SDKMANAGER" "platform-tools" ${PLATFORM_36_1:+"$PLATFORM_36_1"} ${BUILD_TOOLS_36:+"$BUILD_TOOLS_36"}
 
       - name: Set up Gradle
@@ -41,41 +39,36 @@ jobs:
 
       - name: Prepare Keystore
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-          ls -lh debug.keystore
+          keytool -genkeypair -v \
+            -keystore my-upload-key.jks \
+            -storepass android \
+            -alias upload \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=PulseGuard,O=Android,C=US"
 
-      - name: Build Debug & Release APKs
+      - name: Build Signed Release APK
         run: |
-          gradle assembleDebug assembleRelease \
+          gradle assembleRelease \
             --no-daemon \
             --no-configuration-cache \
             --console=plain \
-            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            -PKEYSTORE_PATH="$(pwd)/my-upload-key.jks" \
+            -PSTORE_PASSWORD="android" \
+            -PKEY_ALIAS="upload" \
+            -PKEY_PASSWORD="android"
 
-      - name: Upload Debug APK Artifact
+      - name: Rename and Prepare APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk PulseGuard.apk
+          ls -lh PulseGuard.apk
+
+      - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PulseGuard-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
-
-      - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PulseGuard-release-apk
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          name: PulseGuard-Signed-APK
+          path: PulseGuard.apk
           retention-days: 30
