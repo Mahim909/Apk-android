@@ -15,7 +15,7 @@ android {
   defaultConfig {
     applicationId = "com.aistudio.pulseguard.kxmpzq"
     minSdk = 24
-    targetSdk = 36
+    targetSdk = 34
     versionCode = 1
     versionName = "1.0"
 
