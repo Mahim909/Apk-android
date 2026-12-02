@@ -40,14 +40,15 @@ jobs:
       - name: Prepare Keystore
         run: |
           keytool -genkeypair -v \
-            -keystore my-upload-key.jks \
+            -keystore debug.keystore \
             -storepass android \
-            -alias upload \
+            -alias androiddebugkey \
             -keypass android \
             -keyalg RSA \
             -keysize 2048 \
             -validity 10000 \
-            -dname "CN=PulseGuard,O=Android,C=US"
+            -dname "CN=Android Debug,O=Android,C=US"
+          ls -lh debug.keystore
 
       - name: Build Signed Release APK
         run: |
@@ -56,9 +57,9 @@ jobs:
             --no-configuration-cache \
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
-            -PKEYSTORE_PATH="$(pwd)/my-upload-key.jks" \
+            -PKEYSTORE_PATH="$(pwd)/debug.keystore" \
             -PSTORE_PASSWORD="android" \
-            -PKEY_ALIAS="upload" \
+            -PKEY_ALIAS="androiddebugkey" \
             -PKEY_PASSWORD="android"
 
       - name: Rename and Prepare APK
