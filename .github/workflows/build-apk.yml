@@ -40,33 +40,52 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare Keystore
+      - name: Prepare Debug Keystore
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
-      - name: Build Release APK
+      - name: Build Debug APK
         run: |
-          gradle clean assembleRelease \
-            --no-daemon \
-            --no-configuration-cache \
-            --console=plain \
-            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          if [ -x ./gradlew ]; then
+            ./gradlew clean assembleDebug \
+              --stacktrace \
+              --no-daemon \
+              --no-configuration-cache \
+              --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          else
+            gradle clean assembleDebug \
+              --stacktrace \
+              --no-daemon \
+              --no-configuration-cache \
+              --console=plain \
+              -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          fi
 
       - name: Align, Sign (v1/v2/v3) & Verify PulseGuard.apk
         run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: $APK_PATH not found or empty!"
+            exit 1
+          fi
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/PulseGuard.apk
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$APK_PATH" dist/PulseGuard-aligned.apk
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks debug.keystore \
             --ks-pass pass:android \
@@ -75,11 +94,22 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            dist/PulseGuard.apk
+            --out dist/PulseGuard.apk \
+            dist/PulseGuard-aligned.apk
+          rm -f dist/PulseGuard-aligned.apk
           "$BUILD_TOOLS_DIR/zipalign" -c -v 4 dist/PulseGuard.apk | tail -n 5
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose dist/PulseGuard.apk
+          "$BUILD_TOOLS_DIR/aapt2" dump badging dist/PulseGuard.apk | head -n 30
           unzip -tq dist/PulseGuard.apk
           ls -lh dist/PulseGuard.apk
+
+      - name: Upload APK Artifact (Uncompressed Store Mode)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseGuard-APK
+          path: dist/PulseGuard.apk
+          compression-level: 0
+          retention-days: 30
 
       - name: Publish Direct APK to GitHub Releases (No ZIP)
         env:
@@ -89,13 +119,5 @@ jobs:
           git push origin :refs/tags/latest || true
           gh release create latest dist/PulseGuard.apk \
             --title "PulseGuard APK (Android 14 Ready)" \
-            --notes "Direct installable PulseGuard.apk (no ZIP extraction needed). Tap PulseGuard.apk below to download and install." \
+            --notes "Direct installable PulseGuard.apk (com.mahim.pulseguard, minSdk 24, targetSdk 34). Download PulseGuard.apk directly without ZIP extraction." \
             --latest
-
-      - name: Upload APK Artifact (Uncompressed Store Mode)
-        uses: actions/upload-artifact@v4
-        with:
-          name: PulseGuard-APK
-          path: dist/PulseGuard.apk
-          compression-level: 0
-          retention-days: 30
