@@ -1,13 +1,16 @@
-name: Build Signed Release APK
+name: Build & Publish Direct PulseGuard APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
-    name: Assemble Signed Release APK
+    name: Build & Publish Direct APK
     runs-on: ubuntu-latest
 
     steps:
@@ -39,16 +42,17 @@ jobs:
 
       - name: Prepare Keystore
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-          ls -lh debug.keystore
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build Signed Release APK
         run: |
@@ -56,20 +60,38 @@ jobs:
             --no-daemon \
             --no-configuration-cache \
             --console=plain \
-            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
-            -PKEYSTORE_PATH="$(pwd)/debug.keystore" \
-            -PSTORE_PASSWORD="android" \
-            -PKEY_ALIAS="androiddebugkey" \
-            -PKEY_PASSWORD="android"
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
-      - name: Rename and Prepare APK
+      - name: Sign (v1/v2/v3) & Verify PulseGuard.apk
         run: |
           cp app/build/outputs/apk/release/app-release.apk PulseGuard.apk
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            PulseGuard.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose PulseGuard.apk
           ls -lh PulseGuard.apk
 
-      - name: Upload Signed APK Artifact
+      - name: Publish Direct APK to GitHub Releases (No ZIP)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes || true
+          git push origin :refs/tags/latest || true
+          gh release create latest PulseGuard.apk \
+            --title "PulseGuard Direct APK" \
+            --notes "Direct installable PulseGuard.apk (~11 MB, no ZIP extraction required). Tap PulseGuard.apk below to download and install." \
+            --latest
+
+      - name: Upload APK Artifact (Backup)
         uses: actions/upload-artifact@v4
         with:
-          name: PulseGuard-Signed-APK
+          name: PulseGuard-APK
           path: PulseGuard.apk
           retention-days: 30
