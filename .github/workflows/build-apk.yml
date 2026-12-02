@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Android Debug & Release APKs
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-apk:
-    name: Assemble Android Debug APK
+    name: Assemble Android APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare Debug Keystore
+      - name: Prepare Keystore
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
@@ -58,17 +58,24 @@ jobs:
           fi
           ls -lh debug.keystore
 
-      - name: Build Debug APK
+      - name: Build Debug & Release APKs
         run: |
-          gradle assembleDebug \
+          gradle assembleDebug assembleRelease \
             --no-daemon \
             --no-configuration-cache \
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
-      - name: Upload app-debug.apk Artifact
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PulseGuard-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseGuard-release-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           retention-days: 30
