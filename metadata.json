@@ -1,0 +1,6 @@
+{
+  "name": "PulseGuard",
+  "description": "App Usage, Screen Time & System Telemetry Tracker with Time Limits, Session Timeline, and PIN Protection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
