@@ -14,22 +14,25 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
-      - name: Accept Android SDK Licenses & Prepare SDK
+      - name: Accept Android SDK Licenses & Install SDK 36
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
-          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --update || true
+          PLATFORM_36_1=$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-36(\.[0-9]+)?' | sort -Vu | tail -n 1 || true)
+          BUILD_TOOLS_36=$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'build-tools;36\.[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)
+          echo "Installing: platform-tools $PLATFORM_36_1 $BUILD_TOOLS_36"
+          "$SDKMANAGER" "platform-tools" ${PLATFORM_36_1:+"$PLATFORM_36_1"} ${BUILD_TOOLS_36:+"$BUILD_TOOLS_36"}
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -41,9 +44,15 @@ jobs:
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
+          ls -lh debug.keystore
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          gradle assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --console=plain \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Upload app-debug.apk Artifact
         uses: actions/upload-artifact@v4
