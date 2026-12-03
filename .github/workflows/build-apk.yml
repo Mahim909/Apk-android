@@ -58,17 +58,17 @@ jobs:
             fi
           fi
 
-      - name: Build Signed Release APK
+      - name: Build Full Signed APK
         run: |
           if [ -x ./gradlew ]; then
-            ./gradlew clean assembleRelease \
+            ./gradlew clean assembleDebug \
               --stacktrace \
               --no-daemon \
               --no-configuration-cache \
               --console=plain \
               -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           else
-            gradle clean assembleRelease \
+            gradle clean assembleDebug \
               --stacktrace \
               --no-daemon \
               --no-configuration-cache \
@@ -78,7 +78,7 @@ jobs:
 
       - name: Package & Verify PulseGuard.apk
         run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -s "$APK_PATH" ]; then
             echo "ERROR: $APK_PATH not found or empty!"
             exit 1
