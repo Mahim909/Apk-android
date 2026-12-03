@@ -58,17 +58,17 @@ jobs:
             fi
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         run: |
           if [ -x ./gradlew ]; then
-            ./gradlew clean assembleDebug \
+            ./gradlew clean assembleRelease \
               --stacktrace \
               --no-daemon \
               --no-configuration-cache \
               --console=plain \
               -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           else
-            gradle clean assembleDebug \
+            gradle clean assembleRelease \
               --stacktrace \
               --no-daemon \
               --no-configuration-cache \
@@ -78,7 +78,7 @@ jobs:
 
       - name: Package & Verify PulseGuard.apk
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
           if [ ! -s "$APK_PATH" ]; then
             echo "ERROR: $APK_PATH not found or empty!"
             exit 1
@@ -87,7 +87,7 @@ jobs:
           cp "$APK_PATH" dist/PulseGuard.apk
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
           "$BUILD_TOOLS_DIR/zipalign" -c -v 4 dist/PulseGuard.apk | tail -n 10
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs dist/PulseGuard.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs dist/PulseGuard.apk
           "$BUILD_TOOLS_DIR/aapt2" dump badging dist/PulseGuard.apk | head -n 35
           if [ -x "$ANDROID_HOME/build-tools/34.0.0/aapt" ]; then
             "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/PulseGuard.apk | head -n 35
