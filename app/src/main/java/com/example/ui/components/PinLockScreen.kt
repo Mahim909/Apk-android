@@ -30,7 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +54,6 @@ import com.example.ui.theme.PulseMonoStyle
 @Composable
 fun PinLockScreen(
     pinLength: Int,
-    defaultPinHint: String,
     errorMessage: String?,
     onSubmitPin: (String) -> Unit
 ) {
@@ -118,7 +116,7 @@ fun PinLockScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
             ) {
                 Text(
-                    text = "Test PIN: $defaultPinHint",
+                    text = "PIN Masked • $pinLength-Digit Security",
                     style = PulseMonoStyle.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -139,7 +137,6 @@ fun PinLockScreen(
 fun PinPromptDialog(
     action: PinProtectedAction,
     pinLength: Int,
-    defaultPinHint: String,
     errorMessage: String?,
     onDismiss: () -> Unit,
     onSubmitPin: (String) -> Unit
@@ -154,6 +151,10 @@ fun PinPromptDialog(
             "Security Settings" to "Enter your current $pinLength-digit PIN to modify PIN settings."
         is PinProtectedAction.ResetLimitsAndLocks ->
             "Clear All Limits" to "Enter your $pinLength-digit PIN to remove all daily app limits and locks."
+        is PinProtectedAction.AuthorizeUninstall ->
+            "Authorize Uninstall / Admin" to "Enter your $pinLength-digit PIN to allow uninstalling or disabling Device Admin for 60 seconds."
+        is PinProtectedAction.ToggleUninstallProtection ->
+            "Uninstall Protection" to "Enter your $pinLength-digit PIN to change Uninstall Protection settings."
         is PinProtectedAction.UnlockLaunch ->
             "Unlock PulseGuard" to "Enter your $pinLength-digit PIN."
     }
@@ -201,12 +202,6 @@ fun PinPromptDialog(
                     color = pulse.textMuted,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Current PIN hint: $defaultPinHint",
-                    style = PulseMonoStyle.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.primary
-                )
                 Spacer(modifier = Modifier.height(16.dp))
                 PinKeypadBody(
                     pinLength = pinLength,
@@ -234,7 +229,7 @@ fun PinKeypadBody(
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        // PIN dots
+        // Strictly masked PIN dots — entered digits are never shown in plain text
         Row(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically

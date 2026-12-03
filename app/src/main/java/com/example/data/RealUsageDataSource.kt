@@ -12,6 +12,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.text.TextUtils
@@ -89,37 +90,44 @@ class RealUsageDataSource(private val context: Context) {
         }.getOrElse { packageName }
     }
 
+    fun detectCurrentForegroundPackage(): String? {
+        if (!hasUsageAccessPermission()) return null
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
+        val now = System.currentTimeMillis()
+        val events = usm.queryEvents(now - 60_000L, now)
+        val event = UsageEvents.Event()
+        var currentPkg: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            when {
+                isForegroundEvent(event.eventType) -> currentPkg = event.packageName
+                isScreenOffOrShutdownEvent(event.eventType) -> currentPkg = null
+                isPauseEvent(event.eventType) && event.packageName == currentPkg -> currentPkg = null
+            }
+        }
+        return currentPkg
+    }
+
     fun getTodayUsageSecondsForPackage(packageName: String): Int {
         if (!hasUsageAccessPermission()) return 0
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return 0
         val startOfDay = startOfTodayMillis()
         val now = System.currentTimeMillis()
-        val events = usageStatsManager.queryEvents(startOfDay, now)
-        val event = UsageEvents.Event()
-        var activeStart: Long? = null
-        var totalMs = 0L
+        val sessions = parseSessionsFromEvents(
+            usageStatsManager = usageStatsManager,
+            launchablePackages = emptySet(),
+            startOfDay = startOfDay,
+            now = now,
+            autoExitPackages = emptySet()
+        )
+        val eventSeconds = sessions
+            .filter { it.packageName == packageName }
+            .sumOf { it.durationSeconds }
 
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            if (event.packageName != packageName) continue
-            when {
-                isForegroundEvent(event.eventType) -> {
-                    if (activeStart == null) activeStart = event.timeStamp
-                }
-                isBackgroundEvent(event.eventType) -> {
-                    val start = activeStart
-                    if (start != null && event.timeStamp >= start) {
-                        totalMs += (event.timeStamp - start)
-                        activeStart = null
-                    }
-                }
-            }
-        }
-        if (activeStart != null && now > activeStart) {
-            totalMs += (now - activeStart)
-        }
-        return (totalMs / 1000L).toInt()
+        val dailyStats = usageStatsManager.queryAndAggregateUsageStats(startOfDay, now)
+        val statSeconds = ((dailyStats[packageName]?.totalTimeInForeground ?: 0L) / 1000L).toInt()
+        return maxOf(eventSeconds, statSeconds)
     }
 
     @Suppress("DEPRECATION")
@@ -144,64 +152,22 @@ class RealUsageDataSource(private val context: Context) {
 
         val startOfDay = startOfTodayMillis()
         val now = System.currentTimeMillis()
-        val events = usageStatsManager.queryEvents(startOfDay, now)
-        val event = UsageEvents.Event()
 
-        val openStartByPkg = mutableMapOf<String, Long>()
+        val rawSessions = parseSessionsFromEvents(
+            usageStatsManager = usageStatsManager,
+            launchablePackages = launchablePackages,
+            startOfDay = startOfDay,
+            now = now,
+            autoExitPackages = autoExitPackages
+        )
+
         val durationSecondsByPkg = mutableMapOf<String, Int>()
-        val rawSessions = mutableListOf<RawSession>()
-
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val pkg = event.packageName ?: continue
-            if (pkg == context.packageName) continue
-            if (launchablePackages.isNotEmpty() && pkg !in launchablePackages) continue
-
-            when {
-                isForegroundEvent(event.eventType) -> {
-                    if (!openStartByPkg.containsKey(pkg)) {
-                        openStartByPkg[pkg] = event.timeStamp
-                    }
-                }
-                isBackgroundEvent(event.eventType) -> {
-                    val startTs = openStartByPkg.remove(pkg) ?: continue
-                    val durSec = ((event.timeStamp - startTs) / 1000L).toInt()
-                    if (durSec >= 1) {
-                        durationSecondsByPkg[pkg] = (durationSecondsByPkg[pkg] ?: 0) + durSec
-                        rawSessions.add(
-                            RawSession(
-                                packageName = pkg,
-                                startMillis = startTs,
-                                endMillis = event.timeStamp,
-                                durationSeconds = durSec,
-                                exitReason = if (pkg in autoExitPackages) ExitReason.AUTO_LIMIT_EXIT else ExitReason.USER_EXIT
-                            )
-                        )
-                    }
-                }
-            }
+        rawSessions.forEach { session ->
+            durationSecondsByPkg[session.packageName] =
+                (durationSecondsByPkg[session.packageName] ?: 0) + session.durationSeconds
         }
 
-        // Handle any currently active foreground session
-        val currentForeground = PulseAccessibilityService.foregroundPackage.value
-        openStartByPkg.forEach { (pkg, startTs) ->
-            val durSec = ((now - startTs) / 1000L).toInt().coerceAtLeast(1)
-            val isCurrentlyActive = currentForeground == null || currentForeground == pkg
-            if (isCurrentlyActive) {
-                durationSecondsByPkg[pkg] = (durationSecondsByPkg[pkg] ?: 0) + durSec
-                rawSessions.add(
-                    RawSession(
-                        packageName = pkg,
-                        startMillis = startTs,
-                        endMillis = null,
-                        durationSeconds = durSec,
-                        exitReason = ExitReason.ACTIVE
-                    )
-                )
-            }
-        }
-
-        // Supplement with UsageStats summary for apps active before midnight or missing paired events
+        // Supplement with UsageStats summary for apps opened across midnight
         val dailyStats = usageStatsManager.queryAndAggregateUsageStats(startOfDay, now)
         dailyStats.forEach { (pkg, stat) ->
             if (pkg == context.packageName) return@forEach
@@ -213,7 +179,6 @@ class RealUsageDataSource(private val context: Context) {
             }
         }
 
-        // Read real NetworkStatsManager Wi-Fi & Mobile bytes per UID
         val wifiBytesByUid = readUidNetworkBytes(ConnectivityManager.TYPE_WIFI, startOfDay, now)
         val mobileBytesByUid = readUidNetworkBytes(ConnectivityManager.TYPE_MOBILE, startOfDay, now)
         val totalWifiDeviceMb = readTotalDeviceNetworkMb(ConnectivityManager.TYPE_WIFI, startOfDay, now)
@@ -293,6 +258,148 @@ class RealUsageDataSource(private val context: Context) {
         )
     }
 
+    private fun parseSessionsFromEvents(
+        usageStatsManager: UsageStatsManager,
+        launchablePackages: Set<String>,
+        startOfDay: Long,
+        now: Long,
+        autoExitPackages: Set<String>
+    ): List<RawSession> {
+        val events = usageStatsManager.queryEvents(startOfDay, now)
+        val event = UsageEvents.Event()
+        val sessions = mutableListOf<RawSession>()
+
+        var activePkg: String? = null
+        var activeStartMs = 0L
+        var pendingPausePkg: String? = null
+        var pendingPauseMs = 0L
+
+        fun closeSession(pkg: String, startMs: Long, endMs: Long) {
+            if (pkg == context.packageName) return
+            if (launchablePackages.isNotEmpty() && pkg !in launchablePackages) return
+            if (endMs <= startMs) return
+
+            val last = sessions.lastOrNull()
+            // Merge rapid intra-app activity transitions (<= 2000ms gap) into one clean session
+            if (last != null && last.packageName == pkg && last.endMillis != null && (startMs - last.endMillis) <= 2_000L) {
+                val mergedDur = ((endMs - last.startMillis) / 1000L).toInt().coerceAtLeast(1)
+                sessions[sessions.lastIndex] = last.copy(
+                    endMillis = endMs,
+                    durationSeconds = mergedDur
+                )
+                return
+            }
+
+            val durSec = ((endMs - startMs) / 1000L).toInt()
+            if (durSec >= 1) {
+                sessions.add(
+                    RawSession(
+                        packageName = pkg,
+                        startMillis = startMs,
+                        endMillis = endMs,
+                        durationSeconds = durSec,
+                        exitReason = if (pkg in autoExitPackages) ExitReason.AUTO_LIMIT_EXIT else ExitReason.USER_EXIT
+                    )
+                )
+            }
+        }
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val ts = event.timeStamp
+            val type = event.eventType
+            val pkg = event.packageName
+
+            if (isScreenOffOrShutdownEvent(type)) {
+                val cur = activePkg
+                if (cur != null) {
+                    val endTs = if (pendingPausePkg == cur && pendingPauseMs in activeStartMs..ts) pendingPauseMs else ts
+                    closeSession(cur, activeStartMs, endTs)
+                    activePkg = null
+                    pendingPausePkg = null
+                }
+                continue
+            }
+
+            if (pkg == null) continue
+
+            when {
+                isForegroundEvent(type) -> {
+                    if (pkg == activePkg) {
+                        // Same app switched between internal activities — keep original start time
+                        if (pendingPausePkg == pkg) {
+                            pendingPausePkg = null
+                        }
+                    } else {
+                        val prev = activePkg
+                        if (prev != null) {
+                            val closeAt = if (pendingPausePkg == prev && pendingPauseMs in activeStartMs..ts) {
+                                pendingPauseMs
+                            } else {
+                                ts
+                            }
+                            closeSession(prev, activeStartMs, closeAt)
+                        }
+                        if (pkg != context.packageName && (launchablePackages.isEmpty() || pkg in launchablePackages)) {
+                            activePkg = pkg
+                            activeStartMs = ts
+                        } else {
+                            activePkg = null
+                        }
+                        pendingPausePkg = null
+                    }
+                }
+                isPauseEvent(type) -> {
+                    if (pkg == activePkg) {
+                        pendingPausePkg = pkg
+                        pendingPauseMs = ts
+                    }
+                }
+                isStopEvent(type) -> {
+                    if (pkg == activePkg) {
+                        val endTs = if (pendingPausePkg == pkg && pendingPauseMs >= activeStartMs) pendingPauseMs else ts
+                        closeSession(pkg, activeStartMs, endTs)
+                        activePkg = null
+                        pendingPausePkg = null
+                    }
+                }
+            }
+        }
+
+        // Resolve any open session at the end of the event stream
+        val remainingPkg = activePkg
+        if (remainingPkg != null && remainingPkg != context.packageName &&
+            (launchablePackages.isEmpty() || remainingPkg in launchablePackages)
+        ) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val screenOn = pm?.isInteractive ?: true
+            val currentFg = PulseAccessibilityService.foregroundPackage.value
+
+            val wasPausedAndLeft = pendingPausePkg == remainingPkg && (
+                (now - pendingPauseMs) > 2_000L || (currentFg != null && currentFg != remainingPkg) || !screenOn
+            )
+
+            if (wasPausedAndLeft) {
+                closeSession(remainingPkg, activeStartMs, pendingPauseMs)
+            } else if (screenOn && (currentFg == null || currentFg == remainingPkg)) {
+                val durSec = ((now - activeStartMs) / 1000L).toInt().coerceAtLeast(1)
+                sessions.add(
+                    RawSession(
+                        packageName = remainingPkg,
+                        startMillis = activeStartMs,
+                        endMillis = null,
+                        durationSeconds = durSec,
+                        exitReason = ExitReason.ACTIVE
+                    )
+                )
+            } else {
+                closeSession(remainingPkg, activeStartMs, now)
+            }
+        }
+
+        return sessions
+    }
+
     @Suppress("DEPRECATION")
     private fun readUidNetworkBytes(networkType: Int, startMs: Long, endMs: Long): Map<Int, Long> {
         val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager ?: return emptyMap()
@@ -354,11 +461,29 @@ class RealUsageDataSource(private val context: Context) {
             eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
     }
 
-    private fun isBackgroundEvent(eventType: Int): Boolean {
+    private fun isPauseEvent(eventType: Int): Boolean {
         return eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
-            eventType == UsageEvents.Event.ACTIVITY_STOPPED ||
             @Suppress("DEPRECATION")
             eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+    }
+
+    private fun isStopEvent(eventType: Int): Boolean {
+        return eventType == UsageEvents.Event.ACTIVITY_STOPPED
+    }
+
+    private fun isScreenOffOrShutdownEvent(eventType: Int): Boolean {
+        val screenNonInteractive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE
+        } else 16
+        val keyguardShown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            UsageEvents.Event.KEYGUARD_SHOWN
+        } else 17
+        val deviceShutdown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            UsageEvents.Event.DEVICE_SHUTDOWN
+        } else 26
+        return eventType == screenNonInteractive ||
+            eventType == keyguardShown ||
+            eventType == deviceShutdown
     }
 
     private fun startOfTodayMillis(): Long {

@@ -319,6 +319,7 @@ fun PermissionSetupCard(
     onRequestAccessibility: () -> Unit,
     onRequestLocation: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val pulse = LocalPulseColors.current
@@ -338,7 +339,7 @@ fun PermissionSetupCard(
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = "Grant system permissions below to read real app screen time, network data usage, Wi-Fi SSID, and enforce auto-exit limits.",
+                text = "Grant system permissions below for real app screen time, data usage, notifications, and 24/7 background limit & uninstall protection.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = pulse.textMuted
             )
@@ -355,10 +356,28 @@ fun PermissionSetupCard(
             PermissionRow(
                 icon = Icons.Rounded.AccessibilityNew,
                 title = "Accessibility Service",
-                description = "Detects foreground app & auto-exits when time limit expires",
+                description = "Auto-exits apps at limit & blocks unauthorized uninstallation",
                 granted = permissions.hasAccessibilityEnabled,
                 onGrant = onRequestAccessibility,
                 testTag = "grant_accessibility_button"
+            )
+            HorizontalDivider(color = pulse.cardBorder.copy(alpha = 0.6f))
+            PermissionRow(
+                icon = Icons.Rounded.Notifications,
+                title = "Notifications (Android 13+)",
+                description = "Posts high-priority alerts immediately when a limit expires",
+                granted = permissions.hasNotificationPermission,
+                onGrant = onRequestNotifications,
+                testTag = "grant_notifications_button"
+            )
+            HorizontalDivider(color = pulse.cardBorder.copy(alpha = 0.6f))
+            PermissionRow(
+                icon = Icons.Rounded.Shield,
+                title = "Ignore Battery Optimization",
+                description = "Keeps the background limit monitor active 24/7 without OS sleep",
+                granted = permissions.hasBatteryOptimizationIgnored,
+                onGrant = onRequestBatteryOptimization,
+                testTag = "grant_battery_opt_button"
             )
             HorizontalDivider(color = pulse.cardBorder.copy(alpha = 0.6f))
             PermissionRow(
@@ -368,15 +387,6 @@ fun PermissionSetupCard(
                 granted = permissions.hasLocationPermission,
                 onGrant = onRequestLocation,
                 testTag = "grant_location_button"
-            )
-            HorizontalDivider(color = pulse.cardBorder.copy(alpha = 0.6f))
-            PermissionRow(
-                icon = Icons.Rounded.Notifications,
-                title = "Notifications",
-                description = "Posts alerts immediately when an app hits its daily limit",
-                granted = permissions.hasNotificationPermission,
-                onGrant = onRequestNotifications,
-                testTag = "grant_notifications_button"
             )
         }
     }

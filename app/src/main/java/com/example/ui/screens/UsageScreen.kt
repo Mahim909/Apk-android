@@ -72,12 +72,16 @@ fun UsageScreen(
     onRequestAccessibility: () -> Unit,
     onRequestLocation: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pulse = LocalPulseColors.current
     val totalSeconds = state.totalScreenSecondsToday.coerceAtLeast(1)
     val apps = state.sortedApps
-    val showPermissionBanner = !state.permissions.hasUsageAccess || !state.permissions.hasAccessibilityEnabled
+    val showPermissionBanner = !state.permissions.hasUsageAccess ||
+        !state.permissions.hasAccessibilityEnabled ||
+        !state.permissions.hasNotificationPermission ||
+        !state.permissions.hasBatteryOptimizationIgnored
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -92,6 +96,7 @@ fun UsageScreen(
                     onRequestAccessibility = onRequestAccessibility,
                     onRequestLocation = onRequestLocation,
                     onRequestNotifications = onRequestNotifications,
+                    onRequestBatteryOptimization = onRequestBatteryOptimization,
                     modifier = Modifier.widthIn(max = 720.dp)
                 )
             }

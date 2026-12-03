@@ -15,10 +15,12 @@ data class PermissionStatus(
     val hasUsageAccess: Boolean = false,
     val hasAccessibilityEnabled: Boolean = false,
     val hasLocationPermission: Boolean = false,
-    val hasNotificationPermission: Boolean = false
+    val hasNotificationPermission: Boolean = false,
+    val hasBatteryOptimizationIgnored: Boolean = false,
+    val hasDeviceAdminEnabled: Boolean = false
 ) {
     val allCoreGranted: Boolean
-        get() = hasUsageAccess && hasAccessibilityEnabled
+        get() = hasUsageAccess && hasAccessibilityEnabled && hasNotificationPermission
 }
 
 data class TrackedApp(
@@ -87,7 +89,8 @@ data class DeviceTelemetry(
 data class PinConfig(
     val pinCode: String = "1234",
     val pinLength: Int = 4,
-    val lockOnLaunch: Boolean = true
+    val lockOnLaunch: Boolean = true,
+    val uninstallProtectionEnabled: Boolean = true
 )
 
 data class LimitNotice(
@@ -104,6 +107,8 @@ sealed interface PinProtectedAction {
     data class UnlockTimeLockedApp(val appId: String) : PinProtectedAction
     data object OpenPinSettings : PinProtectedAction
     data object ResetLimitsAndLocks : PinProtectedAction
+    data object AuthorizeUninstall : PinProtectedAction
+    data object ToggleUninstallProtection : PinProtectedAction
 }
 
 enum class MainTab {

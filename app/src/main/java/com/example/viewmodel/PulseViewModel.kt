@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +25,8 @@ import com.example.model.TrackedApp
 import com.example.model.UsageFilter
 import com.example.service.LimitNotificationHelper
 import com.example.service.PulseAccessibilityService
+import com.example.service.PulseDeviceAdminReceiver
+import com.example.service.PulseMonitorService
 import com.example.util.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -40,6 +43,8 @@ data class PulseUiState(
     val usageFilter: UsageFilter = UsageFilter.ALL,
     val timelineAppFilterId: String? = null,
     val permissions: PermissionStatus = PermissionStatus(),
+    val isBackgroundServiceRunning: Boolean = false,
+    val uninstallBypassRemainingSeconds: Int = 0,
     val apps: List<TrackedApp> = emptyList(),
     val sessions: List<SessionLog> = emptyList(),
     val totalWifiDeviceMb: Double = 0.0,
@@ -108,6 +113,9 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<PulseUiState> = _uiState.asStateFlow()
 
     init {
+        LimitNotificationHelper.ensureChannel(appContext)
+        PulseMonitorService.start(appContext)
+
         val isDark = repository.loadDarkTheme()
         val pinConfig = repository.loadPinConfig()
         val (battery, charging) = telemetryProvider.readBatteryStatus()
@@ -120,6 +128,8 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 isAppLockedOnEntry = pinConfig.lockOnLaunch,
                 pendingPinAction = if (pinConfig.lockOnLaunch) PinProtectedAction.UnlockLaunch else null,
                 permissions = readPermissionStatus(),
+                isBackgroundServiceRunning = PulseMonitorService.isRunning.value,
+                uninstallBypassRemainingSeconds = repository.remainingUninstallBypassSeconds(),
                 deviceTelemetry = it.deviceTelemetry.copy(
                     deviceName = telemetryProvider.getDeviceName(),
                     osVersion = telemetryProvider.getOsVersion(),
@@ -154,16 +164,41 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             true
         }
+        val powerManager = appContext.getSystemService(PowerManager::class.java)
+        val hasBatteryOptIgnored = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
+        val hasDeviceAdmin = PulseDeviceAdminReceiver.isAdminActive(appContext)
+
         return PermissionStatus(
             hasUsageAccess = hasUsage,
             hasAccessibilityEnabled = hasAccessibility,
             hasLocationPermission = hasLocation,
-            hasNotificationPermission = hasNotifications
+            hasNotificationPermission = hasNotifications,
+            hasBatteryOptimizationIgnored = hasBatteryOptIgnored,
+            hasDeviceAdminEnabled = hasDeviceAdmin
         )
     }
 
     fun onPermissionOrResumeUpdate() {
+        PulseMonitorService.start(appContext)
         refreshAll(includeNetwork = true)
+    }
+
+    fun onUninstallGuardTriggeredFromSystem() {
+        _uiState.update { state ->
+            if (state.isAppLockedOnEntry) {
+                state.copy(
+                    pendingPinAction = PinProtectedAction.UnlockLaunch,
+                    pinErrorMessage = "Uninstall blocked. Enter PIN to unlock PulseGuard."
+                )
+            } else {
+                state.copy(
+                    selectedTab = MainTab.SETTINGS,
+                    pendingPinAction = PinProtectedAction.AuthorizeUninstall,
+                    pinErrorMessage = null,
+                    bannerMessage = "Uninstall attempt blocked. Verify PIN to authorize uninstall."
+                )
+            }
+        }
     }
 
     fun refreshAll(includeNetwork: Boolean = false) {
@@ -178,7 +213,6 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 usageDataSource.loadTodaySnapshot(limits, locked, autoExit)
             }
 
-            // Enforce limit checks on newly synced real usage data
             var newlyTriggeredNotice: LimitNotice? = repository.consumePendingAutoExitNotice()
             val updatedApps = snapshot.apps.map { app ->
                 val limit = app.dailyLimitSeconds
@@ -193,6 +227,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                     LimitNotificationHelper.showLimitReachedNotification(
                         context = appContext,
                         appName = app.name,
+                        usedLabel = Formatters.formatDuration(app.usageSecondsToday),
                         limitLabel = Formatters.formatDuration(limit)
                     )
                     if (newlyTriggeredNotice == null) {
@@ -224,6 +259,8 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     isRefreshing = false,
                     permissions = perms,
+                    isBackgroundServiceRunning = PulseMonitorService.isRunning.value,
+                    uninstallBypassRemainingSeconds = repository.remainingUninstallBypassSeconds(),
                     apps = updatedApps,
                     sessions = snapshot.sessions,
                     totalWifiDeviceMb = snapshot.totalWifiDeviceMb,
@@ -245,6 +282,19 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
+        }
+    }
+
+    fun sendTestNotification() {
+        val posted = LimitNotificationHelper.showTestNotification(appContext)
+        _uiState.update {
+            it.copy(
+                bannerMessage = if (posted) {
+                    "Test notification sent! Check your status bar."
+                } else {
+                    "Notification permission is not granted yet. Tap Grant Notifications first."
+                }
+            )
         }
     }
 
@@ -329,6 +379,38 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestAuthorizeUninstall() {
+        _uiState.update {
+            it.copy(
+                pendingPinAction = PinProtectedAction.AuthorizeUninstall,
+                pinErrorMessage = null
+            )
+        }
+    }
+
+    fun requestToggleUninstallProtection() {
+        _uiState.update {
+            it.copy(
+                pendingPinAction = PinProtectedAction.ToggleUninstallProtection,
+                pinErrorMessage = null
+            )
+        }
+    }
+
+    fun revokeUninstallAccess() {
+        repository.revokeTemporaryUninstallAccess()
+        _uiState.update {
+            it.copy(
+                uninstallBypassRemainingSeconds = 0,
+                bannerMessage = "Uninstall protection re-locked."
+            )
+        }
+    }
+
+    fun showBannerMessage(message: String) {
+        _uiState.update { it.copy(bannerMessage = message) }
+    }
+
     fun dismissPinPrompt() {
         val current = _uiState.value.pendingPinAction
         if (current is PinProtectedAction.UnlockLaunch) return
@@ -398,6 +480,33 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshAll(includeNetwork = false)
             }
+            is PinProtectedAction.AuthorizeUninstall -> {
+                repository.grantTemporaryUninstallAccess(60_000L)
+                _uiState.update {
+                    it.copy(
+                        pendingPinAction = null,
+                        pinErrorMessage = null,
+                        uninstallBypassRemainingSeconds = 60,
+                        bannerMessage = "Uninstall & Device Admin actions unlocked for 60 seconds."
+                    )
+                }
+            }
+            is PinProtectedAction.ToggleUninstallProtection -> {
+                val next = !state.pinConfig.uninstallProtectionEnabled
+                repository.setUninstallProtectionEnabled(next)
+                _uiState.update {
+                    it.copy(
+                        pendingPinAction = null,
+                        pinErrorMessage = null,
+                        pinConfig = it.pinConfig.copy(uninstallProtectionEnabled = next),
+                        bannerMessage = if (next) {
+                            "Uninstall Protection enabled."
+                        } else {
+                            "Uninstall Protection paused."
+                        }
+                    )
+                }
+            }
             null -> Unit
         }
     }
@@ -411,6 +520,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         val app = _uiState.value.apps.firstOrNull { it.id == appId }
         val hitLimit = limitSeconds != null && app != null && app.usageSecondsToday >= limitSeconds
         repository.markPackageLocked(appId, hitLimit)
+        PulseMonitorService.start(appContext)
 
         _uiState.update {
             it.copy(
@@ -464,7 +574,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _uiState.value.pinConfig.pinCode.take(normalizedLength).padEnd(normalizedLength, '0')
         }
-        val next = PinConfig(
+        val next = _uiState.value.pinConfig.copy(
             pinCode = validPin,
             pinLength = normalizedLength,
             lockOnLaunch = lockOnLaunch
@@ -519,6 +629,8 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
 
                         state.copy(
                             permissions = perms,
+                            isBackgroundServiceRunning = PulseMonitorService.isRunning.value,
+                            uninstallBypassRemainingSeconds = repository.remainingUninstallBypassSeconds(),
                             activeForegroundPackage = PulseAccessibilityService.foregroundPackage.value,
                             deviceTelemetry = state.deviceTelemetry.copy(
                                 batteryPercent = battery,
@@ -535,7 +647,6 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    // Every 4th tick (~10s), refresh full UsageStats + NetworkStats
                     if (tick % 4 == 0) {
                         refreshAll(includeNetwork = false)
                     }

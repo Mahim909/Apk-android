@@ -4,7 +4,10 @@
     <string name="nav_timeline">Timeline</string>
     <string name="nav_telemetry">Telemetry</string>
     <string name="nav_settings">Settings</string>
-    <string name="default_pin_hint">Default PIN: 1234</string>
     <string name="accessibility_service_label">PulseGuard App Guard</string>
-    <string name="accessibility_service_description">Detects the active foreground app to enforce PIN-protected daily time limits by automatically exiting locked apps.</string>
+    <string name="accessibility_service_description">Detects the active foreground app to enforce PIN-protected daily time limits and guard PulseGuard against unauthorized uninstallation.</string>
+    <string name="device_admin_label">PulseGuard Uninstall Protection</string>
+    <string name="device_admin_description">Prevents unauthorized uninstallation of PulseGuard without verifying your security PIN first.</string>
+    <string name="developer_name">Mahinur Rahman Saif</string>
+    <string name="developer_email">Mahinurrahmansaif@gmail.com</string>
 </resources>

@@ -89,7 +89,7 @@ fun TimelineScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = "App open & exit timestamps recorded by Android UsageEvents",
+                            text = "App open & exit timestamps (${Formatters.localTimeZoneLabel()})",
                             style = MaterialTheme.typography.bodyMedium,
                             color = pulse.textMuted
                         )

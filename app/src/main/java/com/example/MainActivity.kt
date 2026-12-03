@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -13,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,8 +47,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.MainTab
+import com.example.service.PulseDeviceAdminReceiver
+import com.example.service.PulseMonitorService
 import com.example.ui.components.LimitEditorDialog
 import com.example.ui.components.LimitReachedNoticeModal
 import com.example.ui.components.PinLockScreen
@@ -63,12 +66,29 @@ import com.example.ui.theme.PulseGuardTheme
 import com.example.viewmodel.PulseViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private val pulseViewModel: PulseViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        PulseMonitorService.start(this)
+        handleGuardIntent(intent)
         setContent {
-            val viewModel: PulseViewModel = viewModel()
-            PulseGuardApp(viewModel = viewModel)
+            PulseGuardApp(viewModel = pulseViewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleGuardIntent(intent)
+    }
+
+    private fun handleGuardIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(PulseDeviceAdminReceiver.EXTRA_UNINSTALL_PIN_REQUIRED, false) == true) {
+            pulseViewModel.onUninstallGuardTriggeredFromSystem()
+            intent.removeExtra(PulseDeviceAdminReceiver.EXTRA_UNINSTALL_PIN_REQUIRED)
         }
     }
 }
@@ -89,6 +109,71 @@ private fun openUsageAccessSettings(context: Context) {
 
 private fun openAccessibilitySettings(context: Context) {
     val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openBatteryOptimizationSettings(context: Context) {
+    val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = Uri.parse("package:${context.packageName}")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(directIntent) }
+        .onFailure {
+            val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(listIntent) }
+        }
+}
+
+private fun openAppInfoSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.fromParts("package", context.packageName, null)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openDeviceAdminActivation(context: Context) {
+    val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+        putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, PulseDeviceAdminReceiver.componentName(context))
+        putExtra(
+            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+            "Protects PulseGuard from unauthorized uninstallation without PIN verification."
+        )
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openDeviceAdminSecuritySettings(context: Context) {
+    val intent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openDeveloperEmailClient(context: Context, email: String) {
+    val intent = Intent(Intent.ACTION_SENDTO).apply {
+        data = Uri.parse("mailto:$email")
+        putExtra(Intent.EXTRA_SUBJECT, "PulseGuard Android Feedback")
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
@@ -118,18 +203,26 @@ fun PulseGuardApp(viewModel: PulseViewModel) {
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
         viewModel.onPermissionOrResumeUpdate()
+        if (granted) {
+            viewModel.showBannerMessage("Notification permission granted!")
+        } else {
+            openAppNotificationSettings(context)
+        }
     }
 
     val requestUsageAccess = { openUsageAccessSettings(context) }
     val requestAccessibility = { openAccessibilitySettings(context) }
+    val requestBatteryOpt = { openBatteryOptimizationSettings(context) }
     val requestLocation = {
         locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
     }
     val requestNotifications = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openAppNotificationSettings(context)
         }
     }
 
@@ -137,7 +230,6 @@ fun PulseGuardApp(viewModel: PulseViewModel) {
         if (state.isAppLockedOnEntry) {
             PinLockScreen(
                 pinLength = state.pinConfig.pinLength,
-                defaultPinHint = state.pinConfig.pinCode,
                 errorMessage = state.pinErrorMessage,
                 onSubmitPin = viewModel::submitPin
             )
@@ -219,7 +311,8 @@ fun PulseGuardApp(viewModel: PulseViewModel) {
                             onRequestUsageAccess = requestUsageAccess,
                             onRequestAccessibility = requestAccessibility,
                             onRequestLocation = requestLocation,
-                            onRequestNotifications = requestNotifications
+                            onRequestNotifications = requestNotifications,
+                            onRequestBatteryOptimization = requestBatteryOpt
                         )
                         MainTab.TIMELINE -> TimelineScreen(
                             state = state,
@@ -241,7 +334,18 @@ fun PulseGuardApp(viewModel: PulseViewModel) {
                             onRequestUsageAccess = requestUsageAccess,
                             onRequestAccessibility = requestAccessibility,
                             onRequestLocation = requestLocation,
-                            onRequestNotifications = requestNotifications
+                            onRequestNotifications = requestNotifications,
+                            onRequestBatteryOptimization = requestBatteryOpt,
+                            onOpenAppInfo = { openAppInfoSettings(context) },
+                            onOpenNotificationSettings = { openAppNotificationSettings(context) },
+                            onTestNotification = viewModel::sendTestNotification,
+                            onEnableDeviceAdmin = { openDeviceAdminActivation(context) },
+                            onOpenDeviceAdminSettings = { openDeviceAdminSecuritySettings(context) },
+                            onRequestToggleUninstallProtection = viewModel::requestToggleUninstallProtection,
+                            onRequestAuthorizeUninstall = viewModel::requestAuthorizeUninstall,
+                            onRevokeUninstallAccess = viewModel::revokeUninstallAccess,
+                            onOpenDeveloperEmail = { email -> openDeveloperEmailClient(context, email) },
+                            onDeveloperEmailCopied = { viewModel.showBannerMessage("Developer email copied to clipboard.") }
                         )
                     }
                 }
@@ -253,7 +357,6 @@ fun PulseGuardApp(viewModel: PulseViewModel) {
             PinPromptDialog(
                 action = pendingAction,
                 pinLength = state.pinConfig.pinLength,
-                defaultPinHint = state.pinConfig.pinCode,
                 errorMessage = state.pinErrorMessage,
                 onDismiss = viewModel::dismissPinPrompt,
                 onSubmitPin = viewModel::submitPin

@@ -3,7 +3,6 @@ package com.example.data
 import android.content.Context
 import com.example.model.LimitNotice
 import com.example.model.PinConfig
-import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -23,10 +22,12 @@ class PulseRepository(context: Context) {
         val pin = prefs.getString(KEY_PIN_CODE, "1234") ?: "1234"
         val length = prefs.getInt(KEY_PIN_LENGTH, 4).let { if (it == 6) 6 else 4 }
         val lockOnLaunch = prefs.getBoolean(KEY_LOCK_ON_LAUNCH, true)
+        val uninstallProtection = prefs.getBoolean(KEY_UNINSTALL_PROTECTION, true)
         return PinConfig(
             pinCode = pin.take(length).padEnd(length, '0'),
             pinLength = length,
-            lockOnLaunch = lockOnLaunch
+            lockOnLaunch = lockOnLaunch,
+            uninstallProtectionEnabled = uninstallProtection
         )
     }
 
@@ -35,7 +36,35 @@ class PulseRepository(context: Context) {
             .putString(KEY_PIN_CODE, config.pinCode)
             .putInt(KEY_PIN_LENGTH, config.pinLength)
             .putBoolean(KEY_LOCK_ON_LAUNCH, config.lockOnLaunch)
+            .putBoolean(KEY_UNINSTALL_PROTECTION, config.uninstallProtectionEnabled)
             .apply()
+    }
+
+    fun setUninstallProtectionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UNINSTALL_PROTECTION, enabled).apply()
+    }
+
+    fun isUninstallProtectionEnabled(): Boolean = prefs.getBoolean(KEY_UNINSTALL_PROTECTION, true)
+
+    fun grantTemporaryUninstallAccess(durationMillis: Long = 60_000L) {
+        prefs.edit()
+            .putLong(KEY_UNINSTALL_AUTHORIZED_UNTIL, System.currentTimeMillis() + durationMillis)
+            .apply()
+    }
+
+    fun revokeTemporaryUninstallAccess() {
+        prefs.edit().remove(KEY_UNINSTALL_AUTHORIZED_UNTIL).apply()
+    }
+
+    fun remainingUninstallBypassSeconds(): Int {
+        val until = prefs.getLong(KEY_UNINSTALL_AUTHORIZED_UNTIL, 0L)
+        val diff = until - System.currentTimeMillis()
+        return if (diff > 0L) ((diff / 1000L).toInt() + 1) else 0
+    }
+
+    fun isUninstallBypassActive(): Boolean {
+        val until = prefs.getLong(KEY_UNINSTALL_AUTHORIZED_UNTIL, 0L)
+        return System.currentTimeMillis() < until
     }
 
     fun loadAppLimits(): Map<String, Int> {
@@ -149,6 +178,8 @@ class PulseRepository(context: Context) {
         private const val KEY_PIN_CODE = "pin_code"
         private const val KEY_PIN_LENGTH = "pin_length"
         private const val KEY_LOCK_ON_LAUNCH = "lock_on_launch"
+        private const val KEY_UNINSTALL_PROTECTION = "uninstall_protection_enabled"
+        private const val KEY_UNINSTALL_AUTHORIZED_UNTIL = "uninstall_authorized_until_ms"
         private const val KEY_LIMITS_JSON = "app_limits_json"
         private const val KEY_LOCKED_PACKAGES = "locked_packages_today"
         private const val KEY_AUTO_EXIT_PACKAGES = "auto_exit_packages_today"

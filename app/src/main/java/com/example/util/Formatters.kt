@@ -3,6 +3,7 @@ package com.example.util
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 object Formatters {
@@ -55,12 +56,21 @@ object Formatters {
     }
 
     fun formatTimeOfDay(millis: Long): String {
-        val sdf = SimpleDateFormat("hh:mm:ss a", Locale.US)
+        val sdf = SimpleDateFormat("hh:mm:ss a", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
         return sdf.format(Date(millis))
     }
 
     fun formatShortTime(millis: Long): String {
-        val sdf = SimpleDateFormat("hh:mm a", Locale.US)
+        val sdf = SimpleDateFormat("hh:mm a", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
         return sdf.format(Date(millis))
+    }
+
+    fun localTimeZoneLabel(): String {
+        val tz = TimeZone.getDefault()
+        return tz.id
     }
 }
