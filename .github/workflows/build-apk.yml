@@ -76,7 +76,7 @@ jobs:
               -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           fi
 
-      - name: Align, Sign (v1/v2/v3) & Verify PulseGuard.apk
+      - name: Package & Verify PulseGuard.apk
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -s "$APK_PATH" ]; then
@@ -84,22 +84,14 @@ jobs:
             exit 1
           fi
           mkdir -p dist
+          cp "$APK_PATH" dist/PulseGuard.apk
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
-          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$APK_PATH" dist/PulseGuard-aligned.apk
-          "$BUILD_TOOLS_DIR/apksigner" sign \
-            --ks debug.keystore \
-            --ks-pass pass:android \
-            --ks-key-alias androiddebugkey \
-            --key-pass pass:android \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --out dist/PulseGuard.apk \
-            dist/PulseGuard-aligned.apk
-          rm -f dist/PulseGuard-aligned.apk
-          "$BUILD_TOOLS_DIR/zipalign" -c -v 4 dist/PulseGuard.apk | tail -n 5
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose dist/PulseGuard.apk
-          "$BUILD_TOOLS_DIR/aapt2" dump badging dist/PulseGuard.apk | head -n 30
+          "$BUILD_TOOLS_DIR/zipalign" -c -v 4 dist/PulseGuard.apk | tail -n 10
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs dist/PulseGuard.apk
+          "$BUILD_TOOLS_DIR/aapt2" dump badging dist/PulseGuard.apk | head -n 35
+          if [ -x "$ANDROID_HOME/build-tools/34.0.0/aapt" ]; then
+            "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging dist/PulseGuard.apk | head -n 35
+          fi
           unzip -tq dist/PulseGuard.apk
           ls -lh dist/PulseGuard.apk
 
